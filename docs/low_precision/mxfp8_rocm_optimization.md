@@ -49,12 +49,14 @@ scale；对 TE 传入的打包 scale，rocRoller 会在运行时用 CPU 现场�
 
 **做法**：
 
-| 设置 | 作用 |
-|---|---|
-| verl 在 ROCm 上把 MXFP8 的专家 token 对齐从 32 提到 256（`apply_patch_rocm_mxfp8_expert_alignment`，配合 `moe_router_padding_for_fp8=True`） | 专家 GEMM 的 token 维满足 256 |
-| `expert_tensor_parallel_size=1`（`ACTOR_ETP`） | 专家宽度保持 1536 / 768 |
-| `actor_rollout_ref.actor.megatron.pad_to_length=True`，`PAD_TO_LENGTH_BUCKET=512` | dense GEMM 的 token 维满足 256 |
-| `NVTE_USE_HIPKITTENS_GROUPED_GEMM=1` | 专家走 HipKittens 的 grouped MXFP8 GEMM，每个 GEMM 一次 launch |
+| 设置 | 作用 | 对应 commit（`rocm-mxfp8-rl`） |
+|---|---|---|
+| verl 在 ROCm 上把 MXFP8 的专家 token 对齐从 32 提到 256（`apply_patch_rocm_mxfp8_expert_alignment`，配合 `moe_router_padding_for_fp8=True`） | 专家 GEMM 的 token 维满足 256 | [`2d210ce7`](https://github.com/Vivicai1005/verl/commit/2d210ce7599ee109c4b190d28653bd2f219d1e3b) 新增该 patch 与 CPU 单测；[`425a81da`](https://github.com/Vivicai1005/verl/commit/425a81da5232d85f0eb5b1c110c87801048bb0bf) 移到 `verl/models/mcore/rocm_patch.py`；`moe_router_padding_for_fp8=True` 在 [`8d50b197`](https://github.com/Vivicai1005/verl/commit/8d50b197f3aecda3772d0e5559332a9190e318e3) 的示例脚本中 |
+| `expert_tensor_parallel_size=1`（`ACTOR_ETP`） | 专家宽度保持 1536 / 768 | [`8d50b197`](https://github.com/Vivicai1005/verl/commit/8d50b197f3aecda3772d0e5559332a9190e318e3)（示例脚本） |
+| `actor_rollout_ref.actor.megatron.pad_to_length=True`，`PAD_TO_LENGTH_BUCKET=512` | dense GEMM 的 token 维满足 256 | [`8d50b197`](https://github.com/Vivicai1005/verl/commit/8d50b197f3aecda3772d0e5559332a9190e318e3)（示例脚本） |
+| `NVTE_USE_HIPKITTENS_GROUPED_GEMM=1` | 专家走 HipKittens 的 grouped MXFP8 GEMM，每个 GEMM 一次 launch | [`8d50b197`](https://github.com/Vivicai1005/verl/commit/8d50b197f3aecda3772d0e5559332a9190e318e3)（示例脚本） |
+
+以上 commit 均在 [`rocm-mxfp8-rl`](https://github.com/Vivicai1005/verl/tree/rocm-mxfp8-rl) 分支上（PR #8880 的分支）。
 
 在 TP 1 或 2、ETP 1 时，Qwen3-30B-A3B 的各个宽度都是 256 的倍数：hidden 2048，QKV 5120 / 2560，attention 输出
 4096 / 2048，专家 gate/up 1536、down 768。
