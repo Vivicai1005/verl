@@ -378,3 +378,46 @@ GPU 上可以通过这项检查。
   dgrad GEMM
 - [ROCm/TransformerEngine#627](https://github.com/ROCm/TransformerEngine/pull/627)（gfx1250：K % 32）、
   [#566](https://github.com/ROCm/TransformerEngine/pull/566)（HipKittens MXFP8 GEMM，加入了 gfx950 的 TODO）
+
+## 附：与 B200 的吞吐对比
+
+同一个任务（Qwen3-30B-A3B GRPO，DAPO-Math-17k，每步 64 个 prompt × 8 条回答，回答最长 8192 token，每卡动态 batch
+20,480 token，学习率 1e-6），4×B200 与 4×MI355X 的吞吐（`perf/throughput`，tokens/s/GPU）。B200 数据取自
+[`mxfp8.md`](https://github.com/verl-project/verl/blob/main/docs/low_precision/mxfp8.md) 的 Qwen3-30B-A3B 实验
+（W&B [verl_mxfp8_b200](https://forge.coreweave.com/wandb/wengeezhang-bytedance/verl_mxfp8_b200)，run
+`D · BF16/BF16`、`D · MXFP8/MXFP8`，共 10 步）；MI355X 数据取自本文的 50 步实验，同时给出前 10 步的均值以便对齐。
+
+| 吞吐（tokens/s/GPU） | BF16/BF16 | MXFP8/MXFP8 | MXFP8 / BF16 |
+|---|---|---|---|
+| 4×B200，第 1–10 步 | 1678 | 1883 | 1.12 |
+| 4×MI355X，第 1–10 步 | 2294 | 2225 | 0.97 |
+| 4×MI355X，第 2–50 步 | 2314 | 2327 | 1.01 |
+| MI355X / B200（第 1–10 步） | 1.37 | 1.18 | |
+
+各阶段耗时（s，第 1–10 步均值）：
+
+| | B200 BF16 | B200 MXFP8 | MI355X BF16 | MI355X MXFP8 |
+|---|---|---|---|---|
+| step | 506.0 | 451.8 | 355.2 | 369.5 |
+| 生成 | 133.6 | 101.7 | 158.1 | 147.7 |
+| `old_log_prob` | 63.9 | 60.5 | 39.4 | 45.2 |
+| ref | 57.3 | 57.1 | 37.9 | 41.5 |
+| `update_actor` | 244.4 | 221.3 | 115.8 | 128.1 |
+| `update_weights` | 3.5 | 7.5 | 2.4 | 5.5 |
+| 平均回答长度（token） | 6476 | 6491 | 6194 | 6184 |
+| `rollout_corr/kl` | 0.0018 | 0.0045 | 0.0018 | 0.0048 |
+
+两台机器的配置并不相同，这些数字只能粗略对照：
+
+- **训练布局**：B200 用 upstream 布局（TP2 × EP2，full recompute）；MI355X 用本文第 2 节的布局（TP1 × EP4 × ETP1，
+  对 `core_attn` / `moe_act` 做 selective recompute）。训练阶段（`update_actor`、`old_log_prob`、ref）的差距大部分来自
+  这一点，而不只是硬件。
+- **软件版本**：B200 的结果来自 verl 较早的集成（vLLM 0.24，MXFP8 rollout 经 ModelOpt）；MI355X 是 vLLM 0.34 + AITER +
+  本文的三个 vLLM patch。
+- **数据**：两边各自固定 seed，但数据顺序不同，MI355X 前 10 步的平均回答长度短约 4%，吞吐按 token 计，受此影响较小。
+- **步数**：B200 只有 10 步。MI355X 前 10 步的 MXFP8 有几步受共享机器上的 host 内存回收拖慢（第 3、4 步），所以前 10
+  步 MXFP8 低于 BF16，第 2–50 步则略高。
+
+结论：同样 4 卡、同一任务下，MI355X 的吞吐高于 B200（BF16 约 1.37 倍，MXFP8 约 1.18 倍），主要来自训练阶段；生成阶段
+B200 更快，尤其 MXFP8（MXFP8 让 B200 的生成快 24%，MI355X 只快约 7–8%）。MXFP8 相对
+BF16 的收益在 B200 上约 12%，在 MI355X 上约 1%，后续优化的重点仍是 MI355X 上 MXFP8 的生成和训练 kernel。
