@@ -197,6 +197,10 @@ torch.compile 的前向里，tile 只在 vLLM 编译时的那次 profile run 里
 `rocm_mxfp8_gemm`，每张 CUDA graph 捕获时按自己的 M 选 tile。输出与原函数逐位一致（M = 8192、256、16、1、0，eager 和
 torch.compile 下都验证过）。
 
+**对应 commit**（`rocm-mxfp8-rl`）：[`f320a3e9`](https://github.com/Vivicai1005/verl/commit/f320a3e97a0f574c40a1ef7a95b6671041881cf4) 新增
+`docker/rocm/patches/vllm-0.34-rocm-mxfp8-linear-opaque-op.patch`，并由 `docker/rocm/Dockerfile.rocm103` 在 build 时
+应用；[`80161418`](https://github.com/Vivicai1005/verl/commit/801614189745bfe0ae6a665680eb634d9ec85763) 让任一 vLLM patch 应用失败时 build 直接失败。
+
 **实验数据**：decode step（TP2，256 条序列，AITER），rank 0 每步的 GPU kernel 时间（ms）：
 
 | | BF16 | MXFP8，不带 patch | MXFP8，带 patch |
