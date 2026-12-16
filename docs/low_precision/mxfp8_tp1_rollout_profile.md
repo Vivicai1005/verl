@@ -117,22 +117,34 @@ docker run -d --name mxfp8-rl --device=/dev/kfd \
 
 ### 启动 MXFP8 和 BF16 实验
 
-两组只差 `PRECISION`，其余设置完全一样，在容器里的 verl 仓库根目录运行：
+两组只差 `PRECISION`（和 W&B 实验名），其余设置完全一样。先进入容器、设置 W&B：
 
 ```bash
 docker exec -it mxfp8-rl bash
 cd /workspace/verl
 export WANDB_API_KEY=<key> WANDB_ENTITY=<entity>
-COMMON=(SEED=42 TOTAL_TRAINING_STEPS=50 NGPUS_PER_NODE=4
-        MODEL_PATH=/results/models/Qwen3-30B-A3B TRAIN_FILE=/results/data/dapo-math-17k-dedup.parquet
-        VLLM_ROCM_USE_AITER=1 VLLM_ROCM_USE_AITER_MOE=1
-        PROJECT_NAME=verl_mxfp8_rocm_mi355)
-# MXFP8：训练和 rollout 都是 MXFP8
-env "${COMMON[@]}" PRECISION=mxfp8 EXPERIMENT_NAME=qwen3_30b_a3b_dapo_mxfp8_mi355x4_tp1 \
-    bash examples/mxfp8/run_qwen3_30b_a3b_megatron_rocm.sh
-# BF16 基线
-env "${COMMON[@]}" PRECISION=bf16 EXPERIMENT_NAME=qwen3_30b_a3b_dapo_bf16_mi355x4_tp1 \
-    bash examples/mxfp8/run_qwen3_30b_a3b_megatron_rocm.sh
+```
+
+MXFP8（训练和 rollout 都是 MXFP8）：
+
+```bash
+SEED=42 TOTAL_TRAINING_STEPS=50 NGPUS_PER_NODE=4 \
+MODEL_PATH=/results/models/Qwen3-30B-A3B TRAIN_FILE=/results/data/dapo-math-17k-dedup.parquet \
+VLLM_ROCM_USE_AITER=1 VLLM_ROCM_USE_AITER_MOE=1 \
+PROJECT_NAME=verl_mxfp8_rocm_mi355 EXPERIMENT_NAME=qwen3_30b_a3b_dapo_mxfp8_mi355x4_tp1 \
+PRECISION=mxfp8 \
+bash examples/mxfp8/run_qwen3_30b_a3b_megatron_rocm.sh
+```
+
+BF16 基线（训练和 rollout 都是 BF16）：
+
+```bash
+SEED=42 TOTAL_TRAINING_STEPS=50 NGPUS_PER_NODE=4 \
+MODEL_PATH=/results/models/Qwen3-30B-A3B TRAIN_FILE=/results/data/dapo-math-17k-dedup.parquet \
+VLLM_ROCM_USE_AITER=1 VLLM_ROCM_USE_AITER_MOE=1 \
+PROJECT_NAME=verl_mxfp8_rocm_mi355 EXPERIMENT_NAME=qwen3_30b_a3b_dapo_bf16_mi355x4_tp1 \
+PRECISION=bf16 \
+bash examples/mxfp8/run_qwen3_30b_a3b_megatron_rocm.sh
 ```
 
 - rollout 配置（4 个 TP1 引擎、`gpu_memory_utilization=0.6`、`ROCM_AITER_UNIFIED_ATTN`）都是脚本默认值，不需要另外传参数。
