@@ -85,3 +85,62 @@ Last updated: 12/16/2026
 - 和第 2 节的对应：用 4 个 profiling 窗口的每步时间估算 generation，MXFP8 / BF16 约 117 / 136 s（−13.6%），和实测
   的 119.5 / 138.9 s（−14.0%）基本一致。
 - 训练侧（`old_log_prob`、ref、`update_actor`）MXFP8 略慢 1–2 s，所以端到端的提升小于 generation 的提升。
+
+## 5. 复现：镜像构建和实验启动
+
+代码用 PR #9227 的分支 [`rocm-mxfp8-tp1-rollout`](https://github.com/Vivicai1005/verl/tree/rocm-mxfp8-tp1-rollout)：
+
+- recipe 脚本：[`examples/mxfp8/run_qwen3_30b_a3b_megatron_rocm.sh`](https://github.com/Vivicai1005/verl/blob/rocm-mxfp8-tp1-rollout/examples/mxfp8/run_qwen3_30b_a3b_megatron_rocm.sh)
+- Dockerfile：[`docker/rocm/Dockerfile.rocm103`](https://github.com/Vivicai1005/verl/blob/rocm-mxfp8-tp1-rollout/docker/rocm/Dockerfile.rocm103)
+- 文档：[`docs/low_precision/mxfp8_rocm.md`](https://github.com/Vivicai1005/verl/blob/rocm-mxfp8-tp1-rollout/docs/low_precision/mxfp8_rocm.md)
+
+### 构建镜像
+
+```bash
+git clone -b rocm-mxfp8-tp1-rollout https://github.com/Vivicai1005/verl.git && cd verl
+DOCKER_BUILDKIT=1 docker build -f docker/rocm/Dockerfile.rocm103 -t verl:rocm103 .
+```
+
+镜像基于 `rocm/primus:v26.10`，从源码构建 vLLM 0.34 并打上 `docker/rocm/patches/` 里的 3 个 ROCm patch（Dockerfile
+第 1b 节），并设置 `CU_NUM=0`（让 AITER 按实际设备识别 CU 数）。
+
+### 启动容器
+
+只把要用的 4 张卡传进容器（用 `--device=/dev/dri/renderD<N>`，不要用 `HIP_VISIBLE_DEVICES`，Ray 会覆盖它）：
+
+```bash
+docker run -d --name mxfp8-rl --device=/dev/kfd \
+    --device=/dev/dri/renderD<N0> --device=/dev/dri/renderD<N1> --device=/dev/dri/renderD<N2> --device=/dev/dri/renderD<N3> \
+    --group-add video --group-add render --ipc=host --network=host --shm-size=64g \
+    --security-opt seccomp=unconfined -v /path/to/data:/results verl:rocm103 sleep infinity
+```
+
+### 启动 MXFP8 和 BF16 实验
+
+两组只差 `PRECISION`，其余设置完全一样，在容器里的 verl 仓库根目录运行：
+
+```bash
+docker exec -it mxfp8-rl bash
+cd /workspace/verl
+export WANDB_API_KEY=<key> WANDB_ENTITY=<entity>
+COMMON=(SEED=42 TOTAL_TRAINING_STEPS=50 NGPUS_PER_NODE=4
+        MODEL_PATH=/results/models/Qwen3-30B-A3B TRAIN_FILE=/results/data/dapo-math-17k-dedup.parquet
+        VLLM_ROCM_USE_AITER=1 VLLM_ROCM_USE_AITER_MOE=1
+        PROJECT_NAME=verl_mxfp8_rocm_mi355)
+# MXFP8：训练和 rollout 都是 MXFP8
+env "${COMMON[@]}" PRECISION=mxfp8 EXPERIMENT_NAME=qwen3_30b_a3b_dapo_mxfp8_mi355x4_tp1 \
+    bash examples/mxfp8/run_qwen3_30b_a3b_megatron_rocm.sh
+# BF16 基线
+env "${COMMON[@]}" PRECISION=bf16 EXPERIMENT_NAME=qwen3_30b_a3b_dapo_bf16_mi355x4_tp1 \
+    bash examples/mxfp8/run_qwen3_30b_a3b_megatron_rocm.sh
+```
+
+- rollout 配置（4 个 TP1 引擎、`gpu_memory_utilization=0.6`、`ROCM_AITER_UNIFIED_ATTN`）都是脚本默认值，不需要另外传参数。
+- `VLLM_ROCM_USE_AITER=1 VLLM_ROCM_USE_AITER_MOE=1` 让 rollout 的 MoE 走 AITER，需要显式设置。
+- 两组在同一台机器上先后运行，第 4 节的数据就是这样跑出来的。
+
+### profiling 的跑法
+
+profiling 用的是同样的镜像、脚本和参数，只改了三处：`TOTAL_TRAINING_STEPS=5`、关闭 W&B（`WANDB_MODE=disabled`），以及一个
+只用于测量、不在分支里的 hook。这个 hook 通过 vLLM 的 `profiler_config` 打开 torch profiler，并在每个 generation
+阶段的指定 decode 步开始和停止抓取（第 1–4 步分别从第 300、2500、5000、7600 个 decode 步开始，各抓 40 步）。
