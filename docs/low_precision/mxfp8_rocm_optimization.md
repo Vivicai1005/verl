@@ -247,9 +247,7 @@ vLLM upstream。
 | v26.10 + vLLM 0.34，BF16 / MXFP8 | 开 | torch pinned tensor（修复后） | 通过（BF16 测 sleep level 1；MXFP8 测 level 1 和 2） |
 | v26.9 + vLLM 0.32，BF16 | 开 | torch pinned tensor | 通过 |
 
-**结论**：两个 patch 都是升级后能跑起来的前提，与精度设置无关。HIP 运行时内部的具体原因还没查清，详见内部记录
-[rocm_issues/primus-v26.10](https://github.com/Vivicai1005/verl/tree/rocm-primus-qat-backup-20261216/docs/low_precision/rocm_issues/primus-v26.10)
-（在 rocm-primus-qat 的备份分支上）。
+**结论**：两个 patch 都是升级后能跑起来的前提，与精度设置无关。HIP 运行时内部的具体原因还没查清。
 
 ## 尝试过但没有采用的方向
 
